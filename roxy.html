@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ROXY ReID 指标</title>
+<style>
+ body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:24px;color:#222}
+ h1{font-size:20px} h2{font-size:16px;margin-top:28px}
+ .meta{color:#555;font-size:14px;margin-bottom:12px}
+ table{border-collapse:collapse;width:100%;max-width:860px;font-size:14px}
+ th,td{border:1px solid #ddd;padding:6px 10px;text-align:right}
+ th:first-child,td:first-child{text-align:left}
+ th{background:#f4f6f8} .best{font-weight:700;color:#0a7d33} .err{color:#b00020}
+</style>
+</head>
+<body>
+<h1>ROXY ReID 最新检索指标</h1>
+<div id="meta" class="meta">加载中…</div>
+<table id="latest"><thead><tr>
+ <th>测试集</th><th>Rank-1</th><th>Rank-5</th><th>Rank-10</th><th>mAP</th><th>mINP</th>
+</tr></thead><tbody></tbody></table>
+
+<h2>历史（ntfy 缓存范围内）</h2>
+<table id="hist"><thead><tr>
+ <th>时间</th><th>Stage</th><th>Epoch</th><th>测试集</th><th>mAP</th><th>Rank-1</th>
+</tr></thead><tbody></tbody></table>
+
+<script>
+// ↓↓↓ 只改这一行：与训练 YAML 里的 MODEL/顶层 NTFY.TOPIC 保持一致 ↓↓↓
+const SERVER = "https://ntfy.sh";
+const TOPIC  = "roxy-reid-CHANGE-ME-9f3a1c";
+
+const fmt = x => (x == null ? "-" : (typeof x === "number" ? x.toFixed(2) : x));
+
+async function load() {
+  const meta = document.getElementById("meta");
+  try {
+    const res = await fetch(`${SERVER}/${encodeURIComponent(TOPIC)}/json?poll=1&since=all`,
+                            { cache: "no-store" });
+    const msgs = (await res.text()).split("\n").map(s => s.trim()).filter(Boolean)
+      .map(s => { try { return JSON.parse(s); } catch (e) { return null; } }).filter(Boolean);
+
+    const items = [];
+    for (const m of msgs) {
+      if (!m.message) continue;
+      try {
+        const p = JSON.parse(m.message);
+        if (p && p.results && p.epoch != null) { p._t = m.time || 0; items.push(p); }
+      } catch (e) { /* 不是我们的消息，跳过 */ }
+    }
+    items.sort((a, b) => (b.ts || b._t) - (a.ts || a._t));
+    if (!items.length) { meta.textContent = "暂无数据"; return; }
+
+    const L = items[0];
+    const when = new Date((L.ts || L._t) * 1000).toLocaleString();
+    meta.textContent = `${L.arch} · 训练集 ${L.train_dataset} · 协议 ${L.protocol} · `
+                     + `Stage ${L.stage} · Epoch ${L.epoch} · ${when}`;
+
+    const tb = document.querySelector("#latest tbody"); tb.innerHTML = "";
+    for (const [name, r] of Object.entries(L.results)) {
+      if (!r || r["Rank-1"] == null) continue;
+      tb.insertAdjacentHTML("beforeend",
+        `<tr><td>${name}</td><td>${fmt(r["Rank-1"])}</td><td>${fmt(r["Rank-5"])}</td>` +
+        `<td>${fmt(r["Rank-10"])}</td><td class="best">${fmt(r["mAP"])}</td>` +
+        `<td>${fmt(r["mINP"])}</td></tr>`);
+    }
+
+    const hb = document.querySelector("#hist tbody"); hb.innerHTML = "";
+    for (const p of items.slice(0, 300)) {
+      const t = new Date((p.ts || p._t) * 1000).toLocaleString();
+      for (const [name, r] of Object.entries(p.results)) {
+        if (!r || r["mAP"] == null) continue;
+        hb.insertAdjacentHTML("beforeend",
+          `<tr><td>${t}</td><td>${p.stage}</td><td>${p.epoch}</td><td>${name}</td>` +
+          `<td>${fmt(r["mAP"])}</td><td>${fmt(r["Rank-1"])}</td></tr>`);
+      }
+    }
+  } catch (e) {
+    meta.textContent = "读取失败：" + e;
+    meta.className = "meta err";
+  }
+}
+load();
+setInterval(load, 60000);
+</script>
+</body>
+</html>
